@@ -18,6 +18,11 @@ if port:
     KUBERNETES_API_HOST += ":" + port
 
 SERVICE_ACCOUNT_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+SERVICE_ACCOUNT_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+
+# Escape hatch for clusters that do not mount the service account CA. Disabling TLS verification
+# must be requested explicitly; it is never the default.
+INSECURE_SKIP_TLS_VERIFY_ENV = "QE_K8S_INSECURE_SKIP_TLS_VERIFY"
 
 QE_NAMESPACE = os.environ.get("QE_K8S_NAMESPACE", "quay-enterprise")
 QE_CONFIG_SECRET = os.environ.get("QE_K8S_CONFIG_SECRET", "quay-enterprise-config-secret")
@@ -36,6 +41,7 @@ class KubernetesConfigProvider(BaseFileProvider):
         py_filename,
         api_host=None,
         service_account_token_path=None,
+        service_account_ca_path=None,
     ):
         super(KubernetesConfigProvider, self).__init__(config_volume, yaml_filename, py_filename)
         service_account_token_path = service_account_token_path or SERVICE_ACCOUNT_TOKEN_PATH
@@ -49,6 +55,38 @@ class KubernetesConfigProvider(BaseFileProvider):
             self._service_token = f.read()
 
         self._api_host = api_host
+        self._tls_verify = self._resolve_tls_verify(
+            service_account_ca_path or SERVICE_ACCOUNT_CA_PATH
+        )
+
+    @staticmethod
+    def _resolve_tls_verify(service_account_ca_path):
+        """
+        Returns the `verify` value to use when calling the Kubernetes API.
+
+        Prefers the in-cluster service account CA. Without it, TLS is still verified against the
+        default trust store (which fails closed for a cluster-internal CA), unless the operator
+        explicitly opts out with QE_K8S_INSECURE_SKIP_TLS_VERIFY=true.
+        """
+        if os.path.exists(service_account_ca_path):
+            return service_account_ca_path
+
+        if os.environ.get(INSECURE_SKIP_TLS_VERIFY_ENV, "").strip().lower() in ("true", "1", "yes"):
+            logger.warning(
+                "Service account CA %s not found and %s is set: "
+                "TLS verification of the Kubernetes API is DISABLED",
+                service_account_ca_path,
+                INSECURE_SKIP_TLS_VERIFY_ENV,
+            )
+            return False
+
+        logger.warning(
+            "Service account CA %s not found: verifying the Kubernetes API against the default "
+            "trust store. Set %s=true to skip verification.",
+            service_account_ca_path,
+            INSECURE_SKIP_TLS_VERIFY_ENV,
+        )
+        return True
 
     @property
     def provider_id(self):
@@ -204,4 +242,4 @@ class KubernetesConfigProvider(BaseFileProvider):
         url = "https://%s/api/v1/%s" % (self._api_host, relative_url)
 
         request = Request(method, url, data=data, headers=headers)
-        return session.send(request.prepare(), verify=False, timeout=2)
+        return session.send(request.prepare(), verify=self._tls_verify, timeout=2)
