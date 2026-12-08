@@ -54,8 +54,8 @@ CONFIG_SCHEMA = {
         },
         "SSL_ECDH_CURVES": {
             "type": "array",
-            "description": "If specified, the nginx-defined list of elliptic curves and post-quantum key exchange groups",
-            "x-example": ["X25519MLKEM768", "X25519", "prime256v1"],
+            "description": 'If specified, the nginx-defined list of elliptic curves and post-quantum key exchange groups. Defaults to `["?X25519MLKEM768", "?X25519", "prime256v1", "secp384r1", "secp521r1"]`, where the `?` prefix makes a group optional so the list still loads under a FIPS provider that lacks it. An empty list omits the directive and uses the system crypto policy groups instead.',
+            "x-example": ["?X25519MLKEM768", "?X25519", "prime256v1", "secp384r1", "secp521r1"],
             "items": {"type": "string", "minLength": 1},
             "x-reference": "http://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve",
         },

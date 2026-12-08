@@ -11,9 +11,19 @@ STATIC_DIR = os.path.join(QUAYDIR, "static")
 
 SSL_PROTOCOL_DEFAULTS = ["TLSv1.2", "TLSv1.3"]
 # Hybrid post-quantum key exchange first, then classical fallbacks. The "?" prefix
-# makes a group optional: the RHEL FIPS provider has no X25519MLKEM768 or X25519,
-# and nginx -t fails on this list without the prefixes.
-SSL_ECDH_CURVE_DEFAULTS = ["?X25519MLKEM768", "?X25519", "prime256v1"]
+# makes a group optional (OpenSSL 3.3 and later): the RHEL FIPS provider has no
+# X25519MLKEM768 or X25519, and nginx -t fails on this list without the prefixes.
+# secp384r1 and secp521r1 (FIPS approved, so unprefixed) keep P-384 and P-521 clients
+# working, as they did under the image crypto policy. This list replaces the system
+# crypto policy for nginx; an empty SSL_ECDH_CURVES list omits ssl_ecdh_curve and
+# hands the choice of groups back to the policy.
+SSL_ECDH_CURVE_DEFAULTS = [
+    "?X25519MLKEM768",
+    "?X25519",
+    "prime256v1",
+    "secp384r1",
+    "secp521r1",
+]
 SSL_CIPHER_DEFAULTS = [
     "ECDHE-RSA-AES128-GCM-SHA256",
     "ECDHE-ECDSA-AES128-GCM-SHA256",

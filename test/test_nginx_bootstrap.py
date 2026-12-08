@@ -60,8 +60,9 @@ def test_nginx_defaults_ecdh_curves_to_hybrid_post_quantum_group_when_unset(tmp_
     rendered = _render_nginx_conf(tmp_path, monkeypatch, {})
 
     # The ? prefixes make each group optional, which the RHEL FIPS provider needs
-    # because it has no X25519MLKEM768 and fails nginx -t without them.
-    assert "ssl_ecdh_curve ?X25519MLKEM768:?X25519:prime256v1;" in rendered
+    # because it has no X25519MLKEM768 and fails nginx -t without them. P-384 and
+    # P-521 stay in the list because the image crypto policy offered them before.
+    assert "ssl_ecdh_curve ?X25519MLKEM768:?X25519:prime256v1:secp384r1:secp521r1;" in rendered
     assert rendered.count("ssl_ecdh_curve") == 1
     assert rendered.count("listen 8443 ssl") == 1
     assert rendered.count("listen 7443 ssl") == 1
@@ -71,7 +72,7 @@ def test_nginx_defaults_ecdh_curves_to_hybrid_post_quantum_group_when_unset(tmp_
 def test_nginx_defaults_ecdh_curves_when_config_is_none(tmp_path, monkeypatch):
     rendered = _render_nginx_conf(tmp_path, monkeypatch, None)
 
-    assert "ssl_ecdh_curve ?X25519MLKEM768:?X25519:prime256v1;" in rendered
+    assert "ssl_ecdh_curve ?X25519MLKEM768:?X25519:prime256v1:secp384r1:secp521r1;" in rendered
 
 
 def test_nginx_user_ecdh_curves_override_the_default(tmp_path, monkeypatch):
