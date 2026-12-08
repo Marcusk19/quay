@@ -219,6 +219,70 @@ func TestSecureTLSConfig_TLS12Only(t *testing.T) {
 	}
 }
 
+// negotiateCurve starts a TLS server using SecureTLSConfig, connects with a
+// client configured by clientCfg, and returns the key exchange group the
+// handshake negotiated.
+func negotiateCurve(t *testing.T, clientCfg *tls.Config) tls.CurveID {
+	t.Helper()
+	dir := generate(t, "localhost")
+	cert := loadCert(t, filepath.Join(dir, "ssl.cert"), filepath.Join(dir, "ssl.key"))
+
+	serverCfg := SecureTLSConfig(nil)
+	serverCfg.Certificates = []tls.Certificate{cert}
+
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", serverCfg)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.(*tls.Conn).Handshake()
+	}()
+
+	clientCfg = clientCfg.Clone()
+	clientCfg.RootCAs = poolOf(readCert(t, filepath.Join(dir, "rootCA.pem")))
+	clientCfg.ServerName = "localhost"
+
+	conn, err := tls.Dial("tcp", ln.Addr().String(), clientCfg)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	return conn.ConnectionState().CurveID
+}
+
+func TestSecureTLSConfig_NegotiatesHybridPostQuantumKeyExchange(t *testing.T) {
+	got := negotiateCurve(t, &tls.Config{MinVersion: tls.VersionTLS13})
+	if got != tls.X25519MLKEM768 {
+		t.Fatalf("negotiated CurveID = %v, want %v", got, tls.X25519MLKEM768)
+	}
+}
+
+func TestSecureTLSConfig_ClassicalOnlyClientsStillConnect(t *testing.T) {
+	tests := []struct {
+		name  string
+		curve tls.CurveID
+	}{
+		{"X25519", tls.X25519},
+		{"P256", tls.CurveP256},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := negotiateCurve(t, &tls.Config{CurvePreferences: []tls.CurveID{tt.curve}})
+			if got != tt.curve {
+				t.Fatalf("negotiated CurveID = %v, want %v", got, tt.curve)
+			}
+		})
+	}
+}
+
 func loadCert(t *testing.T, certPath, keyPath string) tls.Certificate {
 	t.Helper()
 	certPEM, err := os.ReadFile(certPath)

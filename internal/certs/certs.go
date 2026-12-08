@@ -116,7 +116,8 @@ func writePEM(path, blockType string, der []byte, perm os.FileMode) error {
 }
 
 // SecureTLSConfig returns a hardened TLS configuration with ECDHE-only cipher
-// suites and modern curve preferences. The protocols parameter controls the
+// suites and curve preferences that put the hybrid post-quantum group
+// X25519MLKEM768 first. The protocols parameter controls the
 // minimum TLS version: if it contains only "TLSv1.3", MinVersion is set to
 // TLS 1.3; otherwise MinVersion defaults to TLS 1.2.
 func SecureTLSConfig(protocols []string) *tls.Config {
@@ -135,7 +136,11 @@ func SecureTLSConfig(protocols []string) *tls.Config {
 			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
 			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 		},
+		// A non-nil list replaces Go's default and would drop the hybrid
+		// post-quantum group, so list it first and keep the classical
+		// groups for clients that do not offer it.
 		CurvePreferences: []tls.CurveID{
+			tls.X25519MLKEM768,
 			tls.X25519,
 			tls.CurveP256,
 		},
