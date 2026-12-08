@@ -10,6 +10,10 @@ QUAYCONF_DIR = os.getenv("QUAYCONF", os.path.join(QUAYDIR, QUAYPATH, "conf"))
 STATIC_DIR = os.path.join(QUAYDIR, "static")
 
 SSL_PROTOCOL_DEFAULTS = ["TLSv1.2", "TLSv1.3"]
+# Hybrid post-quantum key exchange first, then classical fallbacks. The "?" prefix
+# makes a group optional: the RHEL FIPS provider has no X25519MLKEM768 or X25519,
+# and nginx -t fails on this list without the prefixes.
+SSL_ECDH_CURVE_DEFAULTS = ["?X25519MLKEM768", "?X25519", "prime256v1"]
 SSL_CIPHER_DEFAULTS = [
     "ECDHE-RSA-AES128-GCM-SHA256",
     "ECDHE-ECDSA-AES128-GCM-SHA256",
@@ -83,7 +87,7 @@ def generate_nginx_config(config):
     ssl_protocols = config.get("SSL_PROTOCOLS", SSL_PROTOCOL_DEFAULTS)
     ssl_ciphers = config.get("SSL_CIPHERS", SSL_CIPHER_DEFAULTS)
     ssl_ciphersuites = config.get("SSL_CIPHERSUITES", [])
-    ssl_ecdh_curves = config.get("SSL_ECDH_CURVES")
+    ssl_ecdh_curves = config.get("SSL_ECDH_CURVES", SSL_ECDH_CURVE_DEFAULTS)
 
     use_ipv4, use_ipv6 = listen_ip_versions(config)
 
