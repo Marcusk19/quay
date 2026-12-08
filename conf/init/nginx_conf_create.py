@@ -10,48 +10,19 @@ QUAYCONF_DIR = os.getenv("QUAYCONF", os.path.join(QUAYDIR, QUAYPATH, "conf"))
 STATIC_DIR = os.path.join(QUAYDIR, "static")
 
 SSL_PROTOCOL_DEFAULTS = ["TLSv1.2", "TLSv1.3"]
+# Default TLS 1.2 cipher list: the "Intermediate" configuration of Mozilla's Server Side TLS
+# guidelines, version 6.0 (https://ssl-config.mozilla.org/#config=intermediate, machine-readable
+# at https://ssl-config.mozilla.org/guidelines/6.0.json). Only forward-secret ECDHE key exchange
+# with AEAD ciphers (AES-GCM, ChaCha20-Poly1305); no static RSA, CBC, SHA-1, CAMELLIA, DSS or DHE
+# suites. TLS 1.3 suites are configured separately (SSL_CIPHERSUITES). Setting SSL_CIPHERS in the
+# config overrides this list.
 SSL_CIPHER_DEFAULTS = [
-    "ECDHE-RSA-AES128-GCM-SHA256",
     "ECDHE-ECDSA-AES128-GCM-SHA256",
-    "ECDHE-RSA-AES256-GCM-SHA384",
+    "ECDHE-RSA-AES128-GCM-SHA256",
     "ECDHE-ECDSA-AES256-GCM-SHA384",
-    "DHE-RSA-AES128-GCM-SHA256",
-    "DHE-DSS-AES128-GCM-SHA256",
-    "kEDH+AESGCM",
-    "ECDHE-RSA-AES128-SHA256",
-    "ECDHE-ECDSA-AES128-SHA256",
-    "ECDHE-RSA-AES128-SHA",
-    "ECDHE-ECDSA-AES128-SHA",
-    "ECDHE-RSA-AES256-SHA384",
-    "ECDHE-ECDSA-AES256-SHA384",
-    "ECDHE-RSA-AES256-SHA",
-    "ECDHE-ECDSA-AES256-SHA",
-    "DHE-RSA-AES128-SHA256",
-    "DHE-RSA-AES128-SHA",
-    "DHE-DSS-AES128-SHA256",
-    "DHE-RSA-AES256-SHA256",
-    "DHE-DSS-AES256-SHA",
-    "DHE-RSA-AES256-SHA",
-    "AES128-GCM-SHA256",
-    "AES256-GCM-SHA384",
-    "AES128-SHA256",
-    "AES256-SHA256",
-    "AES128-SHA",
-    "AES256-SHA",
-    "AES",
-    "CAMELLIA",
-    "!3DES",
-    "!aNULL",
-    "!eNULL",
-    "!EXPORT",
-    "!DES",
-    "!RC4",
-    "!MD5",
-    "!PSK",
-    "!aECDH",
-    "!EDH-DSS-DES-CBC3-SHA",
-    "!EDH-RSA-DES-CBC3-SHA",
-    "!KRB5-DES-CBC3-SHA",
+    "ECDHE-RSA-AES256-GCM-SHA384",
+    "ECDHE-ECDSA-CHACHA20-POLY1305",
+    "ECDHE-RSA-CHACHA20-POLY1305",
 ]
 
 

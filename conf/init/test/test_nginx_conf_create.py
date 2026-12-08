@@ -234,3 +234,62 @@ class TestHostedHttpBaseListen:
             "listen 8080 default_server proxy_protocol;",
             "listen [::]:8080 default_server proxy_protocol;",
         ]
+
+
+def render_nginx_conf(tmp_path, monkeypatch, config):
+    os.mkdir(tmp_path / "nginx")
+    # The ssl_* directives are only rendered when TLS is enabled (stack/ssl.key exists).
+    os.mkdir(tmp_path / "stack")
+    (tmp_path / "stack/ssl.key").write_text("")
+    shutil.copy(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../nginx/nginx.conf.jnj"),
+        tmp_path / "nginx",
+    )
+    monkeypatch.setattr(nginx_conf_create, "QUAYCONF_DIR", str(tmp_path))
+    nginx_conf_create.generate_nginx_config(config)
+    return (tmp_path / "nginx/nginx.conf").read_text()
+
+
+def _ssl_ciphers(rendered):
+    match = re.search(r"^\s*ssl_ciphers '([^']*)';", rendered, re.MULTILINE)
+    assert match, "ssl_ciphers directive missing from rendered nginx.conf"
+    return match.group(1).split(":")
+
+
+class TestDefaultSslCiphers:
+    def test_default_is_mozilla_intermediate_tls12_list(self, tmp_path, monkeypatch):
+        rendered = render_nginx_conf(tmp_path, monkeypatch, {})
+        assert _ssl_ciphers(rendered) == [
+            "ECDHE-ECDSA-AES128-GCM-SHA256",
+            "ECDHE-RSA-AES128-GCM-SHA256",
+            "ECDHE-ECDSA-AES256-GCM-SHA384",
+            "ECDHE-RSA-AES256-GCM-SHA384",
+            "ECDHE-ECDSA-CHACHA20-POLY1305",
+            "ECDHE-RSA-CHACHA20-POLY1305",
+        ]
+
+    @pytest.mark.parametrize(
+        "weak",
+        ["CAMELLIA", "DSS", "CBC", "3DES", "RC4", "MD5", "NULL", "EXPORT"],
+    )
+    def test_default_has_no_weak_cipher_names(self, tmp_path, monkeypatch, weak):
+        ciphers = _ssl_ciphers(render_nginx_conf(tmp_path, monkeypatch, {}))
+        assert not [c for c in ciphers if weak in c]
+
+    def test_default_has_no_static_rsa_or_sha1_or_cbc_suites(self, tmp_path, monkeypatch):
+        ciphers = _ssl_ciphers(render_nginx_conf(tmp_path, monkeypatch, {}))
+        for cipher in ciphers:
+            # Only forward-secret ECDHE key exchange.
+            assert cipher.startswith("ECDHE-"), cipher
+            # Only AEAD suites: AES-GCM or ChaCha20-Poly1305.
+            assert "-GCM-" in cipher or cipher.endswith("CHACHA20-POLY1305"), cipher
+            # No SHA-1 MAC, no CBC "-SHA" / "-SHA256" suffix, no bare "AES" alias.
+            assert not cipher.endswith(("-SHA", "-SHA256")) or "-GCM-" in cipher, cipher
+        assert not [c for c in ciphers if c.startswith("!") or c in ("AES", "kEDH+AESGCM")]
+
+    def test_default_has_no_negation_entries(self):
+        assert not [c for c in nginx_conf_create.SSL_CIPHER_DEFAULTS if c.startswith("!")]
+
+    def test_user_ssl_ciphers_still_win(self, tmp_path, monkeypatch):
+        rendered = render_nginx_conf(tmp_path, monkeypatch, {"SSL_CIPHERS": ["CAMELLIA", "!3DES"]})
+        assert _ssl_ciphers(rendered) == ["CAMELLIA", "!3DES"]
