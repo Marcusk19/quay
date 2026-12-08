@@ -57,6 +57,7 @@ class MultiCDNStorage(BaseStorageV2):
                 cloudfront_key_id: cloudfront-key-id
                 cloudfront_privatekey_filename: default-cloudfront-signing-key.pem
                 cloudfront_distribution_org_overrides: {}
+                cloudfront_hash_algorithm: SHA256  # optional; SHA1 only for legacy key pairs
           default_provider: AWSCloudFront
           rules:
             - continent: NA

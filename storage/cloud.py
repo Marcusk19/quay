@@ -48,7 +48,9 @@ _CHUNKS_KEY = "chunks"
 _MISSING_KEY_ERROR_CODES = ("NoSuchKey", "404")
 _LIST_OBJECT_VERSIONS = {"v1": "list_objects", "v2": "list_objects_v2"}
 # https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-creating-signed-url-canned-policy.html
-_CLOUDFRONT_HASH_ALGORITHM_PARAM = "Hash-Algorithm=SHA256"
+# CloudFront assumes SHA-1 when a signed URL carries no Hash-Algorithm parameter.
+_CLOUDFRONT_HASH_ALGORITHMS = {"SHA1": hashes.SHA1, "SHA256": hashes.SHA256}
+_CLOUDFRONT_DEFAULT_HASH_ALGORITHM = "SHA256"
 
 
 def _build_endpoint_url(hostname, port=None, is_secure=True):
@@ -1184,17 +1186,35 @@ class CloudFrontedS3Storage(S3Storage):
         s3_region,
         cloudfront_distribution_org_overrides=None,
         *args,
+        cloudfront_hash_algorithm=_CLOUDFRONT_DEFAULT_HASH_ALGORITHM,
         **kwargs,
     ):
         super(CloudFrontedS3Storage, self).__init__(
             context, storage_path, s3_bucket, s3_region=s3_region, *args, **kwargs
         )
 
+        # Normalize and check first, so a bad value fails at start-up and not at the first download.
+        self.cloudfront_hash_algorithm = self._parse_hash_algorithm(cloudfront_hash_algorithm)
+
         self.s3_region = s3_region
         self.cloudfront_distribution_domain = cloudfront_distribution_domain
         self.cloudfront_key_id = cloudfront_key_id
         self.cloudfront_privatekey = self._load_private_key(cloudfront_privatekey_filename)
         self.cloudfront_distribution_org_overrides = cloudfront_distribution_org_overrides
+
+        # Same reason: reject a key CloudFront cannot use now, not as a 500 on every download.
+        if self.cloudfront_privatekey is not None:
+            self._get_url_signer()
+
+    @staticmethod
+    def _parse_hash_algorithm(value):
+        normalized = value.upper() if isinstance(value, str) else value
+        if normalized not in _CLOUDFRONT_HASH_ALGORITHMS:
+            raise ValueError(
+                "cloudfront_hash_algorithm must be one of %s, got %r"
+                % (", ".join(_CLOUDFRONT_HASH_ALGORITHMS), value)
+            )
+        return normalized
 
     def get_direct_download_url(
         self, path, request_ip=None, expires_in=60, requires_cors=False, head=False, **kwargs
@@ -1229,8 +1249,9 @@ class CloudFrontedS3Storage(S3Storage):
         expire_date = datetime.now() + timedelta(seconds=expires_in)
         signer = self._get_cloudfront_signer()
         signed_url = signer.generate_presigned_url(url, date_less_than=expire_date)
-        # CloudFront assumes SHA-1 unless the URL says otherwise, and botocore does not add this.
-        signed_url += "&" + _CLOUDFRONT_HASH_ALGORITHM_PARAM
+        if self.cloudfront_hash_algorithm != "SHA1":
+            # CloudFront assumes SHA-1 unless the URL says otherwise, and botocore does not add this.
+            signed_url += "&Hash-Algorithm=" + self.cloudfront_hash_algorithm
         logger.debug(
             'Returning CloudFront URL for path "%s" with IP "%s": %s',
             path,
@@ -1246,18 +1267,21 @@ class CloudFrontedS3Storage(S3Storage):
     @lru_cache(maxsize=1)
     def _get_url_signer(self):
         """
-        Returns a function that signs a CloudFront policy with SHA-256, using the configured key.
+        Returns a function that signs a CloudFront policy with the configured hash and key.
 
+        The hash is SHA-256 unless `cloudfront_hash_algorithm: SHA1` is set, which is only for
+        legacy account-level CloudFront key pairs that AWS does not document as accepting SHA-256.
         RSA keys sign with PKCS#1 v1.5 and ECDSA keys must be on P-256, the two key types
-        CloudFront accepts. SHA-1 is not used. The signature is only valid together with the
+        CloudFront accepts. A SHA-256 signature is only valid together with the
         `Hash-Algorithm=SHA256` query parameter, which `get_direct_download_url` adds.
         """
         private_key = self.cloudfront_privatekey
+        hash_algorithm = _CLOUDFRONT_HASH_ALGORITHMS[self.cloudfront_hash_algorithm]
 
         if isinstance(private_key, rsa.RSAPrivateKey):
 
             def handler(message):
-                return private_key.sign(message, padding.PKCS1v15(), hashes.SHA256())
+                return private_key.sign(message, padding.PKCS1v15(), hash_algorithm())
 
         elif isinstance(private_key, ec.EllipticCurvePrivateKey):
             if not isinstance(private_key.curve, ec.SECP256R1):
@@ -1267,7 +1291,7 @@ class CloudFrontedS3Storage(S3Storage):
                 )
 
             def handler(message):
-                return private_key.sign(message, ec.ECDSA(hashes.SHA256()))
+                return private_key.sign(message, ec.ECDSA(hash_algorithm()))
 
         else:
             raise ValueError("CloudFront signing requires an RSA or ECDSA P-256 private key")

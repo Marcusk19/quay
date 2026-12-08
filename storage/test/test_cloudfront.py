@@ -10,7 +10,7 @@ import boto3
 import pytest
 from cryptography import exceptions as crypto_exceptions
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, padding
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding
 from mock import patch
 from moto import mock_aws
 
@@ -289,7 +289,7 @@ def test_direct_download_regions(
         assert region == region_name
 
 
-def _make_engine(mock_ipresolver):
+def _make_engine(mock_ipresolver, **kwargs):
     context = StorageContext("nyc", None, config_provider, mock_ipresolver)
     boto3.client("s3").create_bucket(Bucket=_TEST_BUCKET)
     engine = CloudFrontedS3Storage(
@@ -303,6 +303,7 @@ def _make_engine(mock_ipresolver):
         None,
         _TEST_USER,
         _TEST_PASSWORD,
+        **kwargs,
     )
     engine.put_content(_TEST_PATH, _TEST_CONTENT)
     return engine
@@ -429,3 +430,64 @@ def test_signed_url_rejects_unsupported_key_curve(mock_ipresolver):
 
     with pytest.raises(ValueError, match="P-256"):
         engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+
+@mock_aws
+def test_sha1_option_signs_with_sha1_and_omits_hash_algorithm(mock_ipresolver):
+    """Legacy account-level CloudFront key pairs are not documented to accept SHA-256, so an admin
+    can opt back to SHA-1 with `cloudfront_hash_algorithm: SHA1`. CloudFront assumes SHA-1 when
+    the Hash-Algorithm parameter is absent."""
+    engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
+
+    url = engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+    assert "Hash-Algorithm" not in url
+    _, _, signature, policy = _parse_signed_url(url)
+    public_key = engine.cloudfront_privatekey.public_key()
+    public_key.verify(signature, policy.encode(), padding.PKCS1v15(), hashes.SHA1())
+    with pytest.raises(crypto_exceptions.InvalidSignature):
+        public_key.verify(signature, policy.encode(), padding.PKCS1v15(), hashes.SHA256())
+
+
+@mock_aws
+def test_sha1_option_with_ecdsa_key(mock_ipresolver):
+    engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    _use_private_key(engine, ec_key)
+
+    url = engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+    assert "Hash-Algorithm" not in url
+    _, _, signature, policy = _parse_signed_url(url)
+    ec_key.public_key().verify(signature, policy.encode(), ec.ECDSA(hashes.SHA1()))
+
+
+@mock_aws
+@pytest.mark.parametrize("value", ["sha256", "SHA256", "Sha256"])
+def test_sha256_option_is_case_insensitive(mock_ipresolver, value):
+    engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm=value)
+
+    url = engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+    assert urllib.parse.urlparse(url).query.split("&")[-1] == "Hash-Algorithm=SHA256"
+
+
+@mock_aws
+@pytest.mark.parametrize("value", ["MD5", "SHA512", "", None])
+def test_invalid_hash_algorithm_option_rejected_at_construction(mock_ipresolver, value):
+    with pytest.raises(ValueError, match="cloudfront_hash_algorithm"):
+        _make_engine(mock_ipresolver, cloudfront_hash_algorithm=value)
+
+
+@mock_aws
+@pytest.mark.parametrize(
+    "key_factory",
+    [lambda: ec.generate_private_key(ec.SECP384R1()), lambda: ed25519.Ed25519PrivateKey.generate()],
+    ids=["ecdsa-p384", "ed25519"],
+)
+def test_unsupported_key_rejected_at_construction(mock_ipresolver, key_factory):
+    """An unusable key must fail when the storage is built (start-up), not as a 500 on every
+    blob download."""
+    with patch.object(CloudFrontedS3Storage, "_load_private_key", return_value=key_factory()):
+        with pytest.raises(ValueError, match="P-256"):
+            _make_engine(mock_ipresolver)
