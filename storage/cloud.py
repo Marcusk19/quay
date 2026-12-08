@@ -18,6 +18,7 @@ from botocore.credentials import (
 )
 from botocore.signers import CloudFrontSigner
 from cachetools.func import lru_cache
+from cryptography import exceptions as crypto_exceptions
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
@@ -51,6 +52,7 @@ _LIST_OBJECT_VERSIONS = {"v1": "list_objects", "v2": "list_objects_v2"}
 # CloudFront assumes SHA-1 when a signed URL carries no Hash-Algorithm parameter.
 _CLOUDFRONT_HASH_ALGORITHMS = {"SHA1": hashes.SHA1, "SHA256": hashes.SHA256}
 _CLOUDFRONT_DEFAULT_HASH_ALGORITHM = "SHA256"
+_CLOUDFRONT_PROBE_MESSAGE = b"quay-cloudfront-signing-check"
 
 
 def _build_endpoint_url(hostname, port=None, is_secure=True):
@@ -1274,9 +1276,13 @@ class CloudFrontedS3Storage(S3Storage):
         RSA keys sign with PKCS#1 v1.5 and ECDSA keys must be on P-256, the two key types
         CloudFront accepts. A SHA-256 signature is only valid together with the
         `Hash-Algorithm=SHA256` query parameter, which `get_direct_download_url` adds.
+
+        A test message is signed before returning, so a key or policy that cannot sign fails here,
+        at start-up, and not as a 500 on every download.
         """
         private_key = self.cloudfront_privatekey
-        hash_algorithm = _CLOUDFRONT_HASH_ALGORITHMS[self.cloudfront_hash_algorithm]
+        hash_name = self.cloudfront_hash_algorithm
+        hash_algorithm = _CLOUDFRONT_HASH_ALGORITHMS[hash_name]
 
         if isinstance(private_key, rsa.RSAPrivateKey):
 
@@ -1289,12 +1295,73 @@ class CloudFrontedS3Storage(S3Storage):
                     "CloudFront signing requires an ECDSA P-256 key, got %s"
                     % private_key.curve.name
                 )
+            if hash_name == "SHA1":
+                # There is no fallback for this pairing when the system crypto policy blocks SHA-1.
+                raise ValueError(
+                    "cloudfront_hash_algorithm SHA1 is not supported with an ECDSA key, "
+                    "use SHA256 or an RSA key"
+                )
 
             def handler(message):
                 return private_key.sign(message, ec.ECDSA(hash_algorithm()))
 
         else:
             raise ValueError("CloudFront signing requires an RSA or ECDSA P-256 private key")
+
+        try:
+            handler(_CLOUDFRONT_PROBE_MESSAGE)
+        except crypto_exceptions.UnsupportedAlgorithm as ex:
+            # Only SHA-1 with RSA has a fallback. SHA-256 must never leave OpenSSL.
+            if hash_name != "SHA1" or not isinstance(private_key, rsa.RSAPrivateKey):
+                raise self._signing_error(ex)
+            try:
+                handler = self._get_rsa_sha1_fallback(private_key)
+                handler(_CLOUDFRONT_PROBE_MESSAGE)
+            except Exception as fallback_ex:
+                raise self._signing_error(fallback_ex)
+            logger.warning(
+                "SHA1 not supported by system crypto policy for RSA signing. "
+                "Using pure-Python RSA for CloudFront URL signing."
+            )
+        except Exception as ex:
+            raise self._signing_error(ex)
+
+        return handler
+
+    def _signing_error(self, cause):
+        return ValueError(
+            "CloudFront cannot sign URLs with a %s key and cloudfront_hash_algorithm %s: %s: %s. "
+            "If the system crypto policy blocks the hash, use SHA256 with a key in a trusted key "
+            "group."
+            % (
+                type(self.cloudfront_privatekey).__name__,
+                self.cloudfront_hash_algorithm,
+                type(cause).__name__,
+                cause,
+            )
+        )
+
+    @staticmethod
+    def _get_rsa_sha1_fallback(private_key):
+        """
+        Returns a signer that makes the same RSA PKCS#1 v1.5 SHA-1 signature in pure Python.
+
+        The system crypto policy of RHEL 9 blocks SHA-1 signing in OpenSSL (PROJQUAY-10609).
+        Only used for the SHA1 opt-out.
+        """
+        import rsa as rsa_lib
+
+        numbers = private_key.private_numbers()
+        rsa_key = rsa_lib.PrivateKey(
+            n=numbers.public_numbers.n,
+            e=numbers.public_numbers.e,
+            d=numbers.d,
+            p=numbers.p,
+            q=numbers.q,
+        )
+
+        def handler(message):
+            return rsa_lib.sign(message, rsa_key, "SHA-1")
 
         return handler
 

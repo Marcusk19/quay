@@ -382,9 +382,9 @@ def test_signing_never_uses_sha1(mock_ipresolver):
 
     engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
 
-    assert spy.sign.call_count == 1
+    # One call is the start-up probe, one signs the URL.
     used = [type(c.args[-1]) for c in spy.sign.call_args_list]
-    assert used == [hashes.SHA256]
+    assert used == [hashes.SHA256, hashes.SHA256]
 
 
 @mock_aws
@@ -449,17 +449,90 @@ def test_sha1_option_signs_with_sha1_and_omits_hash_algorithm(mock_ipresolver):
         public_key.verify(signature, policy.encode(), padding.PKCS1v15(), hashes.SHA256())
 
 
+def _key_blocking(real_key, blocked):
+    """Wraps `real_key` so `sign` raises like OpenSSL does when the system crypto policy (RHEL 9)
+    rejects one of the hashes in `blocked`."""
+
+    def sign(data, padding_, algorithm):
+        if isinstance(algorithm, tuple(blocked)):
+            raise crypto_exceptions.UnsupportedAlgorithm("blocked by crypto policy")
+        return real_key.sign(data, padding_, algorithm)
+
+    key = MagicMock(spec=type(real_key), wraps=real_key)
+    key.sign.side_effect = sign
+    return key
+
+
 @mock_aws
-def test_sha1_option_with_ecdsa_key(mock_ipresolver):
-    engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
-    ec_key = ec.generate_private_key(ec.SECP256R1())
-    _use_private_key(engine, ec_key)
+def test_sha1_option_with_rsa_falls_back_when_crypto_policy_blocks_sha1(mock_ipresolver):
+    """RHEL 9 blocks SHA-1 RSA signing in OpenSSL, which is why PROJQUAY-10609 added the pure-Python
+    rsa fallback. The SHA1 opt-out must keep working there."""
+    import rsa as rsa_lib
 
-    url = engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+    real_key = _make_engine(mock_ipresolver).cloudfront_privatekey
+    blocked = _key_blocking(real_key, [hashes.SHA1])
 
+    with patch.object(CloudFrontedS3Storage, "_load_private_key", return_value=blocked):
+        with patch("rsa.sign", wraps=rsa_lib.sign) as rsa_sign:
+            engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
+            url = engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+    assert rsa_sign.call_count >= 1
+    assert rsa_sign.call_args.args[2] == "SHA-1"
     assert "Hash-Algorithm" not in url
     _, _, signature, policy = _parse_signed_url(url)
-    ec_key.public_key().verify(signature, policy.encode(), ec.ECDSA(hashes.SHA1()))
+    real_key.public_key().verify(signature, policy.encode(), padding.PKCS1v15(), hashes.SHA1())
+
+
+@mock_aws
+def test_sha1_option_with_rsa_uses_openssl_when_sha1_is_allowed(mock_ipresolver):
+    import rsa as rsa_lib
+
+    with patch("rsa.sign", wraps=rsa_lib.sign) as rsa_sign:
+        engine = _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
+        engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+    rsa_sign.assert_not_called()
+
+
+@mock_aws
+def test_sha256_never_uses_the_rsa_fallback(mock_ipresolver):
+    import rsa as rsa_lib
+
+    with patch("rsa.sign", wraps=rsa_lib.sign) as rsa_sign:
+        engine = _make_engine(mock_ipresolver)
+        engine.get_direct_download_url(_TEST_PATH, request_ip="1.2.3.4")
+
+        # Not even when OpenSSL refuses SHA-256: that is an error, not a reason to fall back.
+        blocked = _key_blocking(engine.cloudfront_privatekey, [hashes.SHA1, hashes.SHA256])
+        with patch.object(CloudFrontedS3Storage, "_load_private_key", return_value=blocked):
+            with pytest.raises(ValueError, match="cloudfront_hash_algorithm"):
+                _make_engine(mock_ipresolver)
+
+    rsa_sign.assert_not_called()
+
+
+@mock_aws
+def test_sha1_option_with_ecdsa_key_rejected_at_construction(mock_ipresolver):
+    """There is no pure-Python ECDSA fallback, so under a SHA-1 block this pairing would fail on
+    every download. Reject it at start-up and name the option."""
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    with patch.object(CloudFrontedS3Storage, "_load_private_key", return_value=ec_key):
+        with pytest.raises(ValueError, match="cloudfront_hash_algorithm.*ECDSA"):
+            _make_engine(mock_ipresolver, cloudfront_hash_algorithm="SHA1")
+
+
+@mock_aws
+@pytest.mark.parametrize("hash_algorithm", ["SHA256", "SHA1"])
+def test_signing_failure_rejected_at_construction(mock_ipresolver, hash_algorithm):
+    """A key that cannot sign must fail when the storage is built, not as a 500 per download."""
+    key = MagicMock(spec=type(_make_engine(mock_ipresolver).cloudfront_privatekey))
+    key.sign.side_effect = RuntimeError("boom")
+    key.private_numbers.side_effect = RuntimeError("boom")
+
+    with patch.object(CloudFrontedS3Storage, "_load_private_key", return_value=key):
+        with pytest.raises(ValueError, match="cannot sign.*cloudfront_hash_algorithm"):
+            _make_engine(mock_ipresolver, cloudfront_hash_algorithm=hash_algorithm)
 
 
 @mock_aws
