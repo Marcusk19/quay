@@ -174,6 +174,14 @@ LABEL io.containers.capabilities="NET_BIND_SERVICE" \
       io.k8s.security.allow-privilege-escalation="false" \
       io.k8s.security.run-as-non-root="true"
 
+# Offer hybrid post-quantum key exchange (X25519MLKEM768) from every OpenSSL
+# client and from nginx by switching the system crypto policy to DEFAULT:PQ.
+# FIPS mode is left alone: a FIPS host overrides this policy.
+RUN set -ex\
+	; microdnf -y --setopt=tsflags=nodocs install crypto-policies-scripts \
+	; update-crypto-policies --no-reload --set DEFAULT:PQ \
+	; microdnf -y clean all && rm -rf /var/cache/yum
+
 ENV QUAYDIR=/quay-registry
 ENV QUAYCONF=/quay-registry/conf
 ENV QUAYRUN=/quay-registry/conf
