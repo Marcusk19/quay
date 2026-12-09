@@ -4,6 +4,7 @@ import os
 import uuid
 from collections import namedtuple
 from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 import pytest
 from httmock import HTTMock, urlmatch
@@ -150,3 +151,76 @@ def test_save_file(tmpdir_factory):
         flask_file = TestFlaskFile()
         provider.save_volume_file(flask_file, "testfile")
         assert provider.volume_file_exists("testfile")
+
+
+def _make_provider(tmp_path, ca_path=None):
+    token_path = tmp_path / "token"
+    token_path.write_text("fake-token")
+    return KubernetesConfigProvider(
+        str(tmp_path),
+        "config.yaml",
+        "config.py",
+        api_host="kubapi",
+        service_account_token_path=str(token_path),
+        service_account_ca_path=ca_path,
+    )
+
+
+def _verify_used(provider):
+    """
+    Executes a Kubernetes API call with a mocked session and returns the verify argument.
+    """
+    with patch("util.config.provider.k8sprovider.Session") as session_cls:
+        session = session_cls.return_value
+        session.send.return_value = MagicMock(status_code=200, text="{}")
+        provider._execute_k8s_api("GET", "namespaces/quay-enterprise")
+
+    assert session.send.call_count == 1
+    return session.send.call_args.kwargs["verify"]
+
+
+def test_k8s_api_verifies_against_service_account_ca(tmp_path, monkeypatch):
+    monkeypatch.delenv("QE_K8S_INSECURE_SKIP_TLS_VERIFY", raising=False)
+    ca_path = tmp_path / "ca.crt"
+    ca_path.write_text("fake-ca")
+
+    provider = _make_provider(tmp_path, ca_path=str(ca_path))
+
+    assert _verify_used(provider) == str(ca_path)
+
+
+def test_k8s_api_falls_back_to_system_trust_store_without_ca(tmp_path, monkeypatch):
+    monkeypatch.delenv("QE_K8S_INSECURE_SKIP_TLS_VERIFY", raising=False)
+
+    provider = _make_provider(tmp_path, ca_path=str(tmp_path / "missing-ca.crt"))
+
+    # Fails closed: TLS is still verified, against the default trust store.
+    assert _verify_used(provider) is True
+
+
+@pytest.mark.parametrize("value", ["true", "True", "1", "yes"])
+def test_k8s_api_skips_verification_only_when_explicitly_requested(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("QE_K8S_INSECURE_SKIP_TLS_VERIFY", value)
+
+    provider = _make_provider(tmp_path, ca_path=str(tmp_path / "missing-ca.crt"))
+
+    assert _verify_used(provider) is False
+
+
+@pytest.mark.parametrize("value", ["", "false", "0", "no", "bogus"])
+def test_k8s_api_ignores_non_true_skip_verification_values(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("QE_K8S_INSECURE_SKIP_TLS_VERIFY", value)
+
+    provider = _make_provider(tmp_path, ca_path=str(tmp_path / "missing-ca.crt"))
+
+    assert _verify_used(provider) is True
+
+
+def test_k8s_api_ca_takes_precedence_over_skip_verification(tmp_path, monkeypatch):
+    monkeypatch.setenv("QE_K8S_INSECURE_SKIP_TLS_VERIFY", "true")
+    ca_path = tmp_path / "ca.crt"
+    ca_path.write_text("fake-ca")
+
+    provider = _make_provider(tmp_path, ca_path=str(ca_path))
+
+    assert _verify_used(provider) == str(ca_path)
