@@ -10,6 +10,20 @@ QUAYCONF_DIR = os.getenv("QUAYCONF", os.path.join(QUAYDIR, QUAYPATH, "conf"))
 STATIC_DIR = os.path.join(QUAYDIR, "static")
 
 SSL_PROTOCOL_DEFAULTS = ["TLSv1.2", "TLSv1.3"]
+# Hybrid post-quantum key exchange first, then classical fallbacks. The "?" prefix
+# makes a group optional (OpenSSL 3.3 and later): the RHEL FIPS provider has no
+# X25519MLKEM768 or X25519, and nginx -t fails on this list without the prefixes.
+# secp384r1 and secp521r1 (FIPS approved, so unprefixed) keep P-384 and P-521 clients
+# working, as they did under the image crypto policy. This list replaces the system
+# crypto policy for nginx; an empty SSL_ECDH_CURVES list omits ssl_ecdh_curve and
+# hands the choice of groups back to the policy.
+SSL_ECDH_CURVE_DEFAULTS = [
+    "?X25519MLKEM768",
+    "?X25519",
+    "prime256v1",
+    "secp384r1",
+    "secp521r1",
+]
 # Default TLS 1.2 cipher list: the "Intermediate" configuration of Mozilla's Server Side TLS
 # guidelines, version 6.0 (https://ssl-config.mozilla.org/#config=intermediate, machine-readable
 # at https://ssl-config.mozilla.org/guidelines/6.0.json). Only forward-secret ECDHE key exchange
@@ -54,7 +68,7 @@ def generate_nginx_config(config):
     ssl_protocols = config.get("SSL_PROTOCOLS", SSL_PROTOCOL_DEFAULTS)
     ssl_ciphers = config.get("SSL_CIPHERS", SSL_CIPHER_DEFAULTS)
     ssl_ciphersuites = config.get("SSL_CIPHERSUITES", [])
-    ssl_ecdh_curves = config.get("SSL_ECDH_CURVES")
+    ssl_ecdh_curves = config.get("SSL_ECDH_CURVES", SSL_ECDH_CURVE_DEFAULTS)
 
     use_ipv4, use_ipv6 = listen_ip_versions(config)
 
