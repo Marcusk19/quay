@@ -192,6 +192,7 @@ def get_users_handler(config, _, override_config_dir, oauth_login):
 class UserAuthentication(object):
     def __init__(self, app=None, config_provider=None, override_config_dir=None, oauth_login=None):
         self.secret_key = None
+        self.config_secret_key = None
         self.app = app
         if app is not None:
             self.state = self.init_app(app, config_provider, override_config_dir, oauth_login)
@@ -199,6 +200,7 @@ class UserAuthentication(object):
             self.state = None
 
     def init_app(self, app, config_provider, override_config_dir, oauth_login):
+        self.config_secret_key = app.config["SECRET_KEY"]
         self.secret_key = convert_secret_key(app.config["SECRET_KEY"])
         users = get_users_handler(app.config, config_provider, override_config_dir, oauth_login)
 
@@ -215,14 +217,14 @@ class UserAuthentication(object):
         data = {"password": password}
 
         message = json.dumps(data).encode("utf-8")
-        cipher = AESCipher(self.secret_key)
+        cipher = AESCipher(self.secret_key, self.config_secret_key)
         return cipher.encrypt(message)
 
     def _decrypt_user_password(self, encrypted):
         """
         Attempts to decrypt the given password and returns it.
         """
-        cipher = AESCipher(self.secret_key)
+        cipher = AESCipher(self.secret_key, self.config_secret_key)
 
         try:
             message = cipher.decrypt(encrypted)
@@ -376,7 +378,7 @@ class UserAuthentication(object):
             else:
                 password = decrypted
 
-        (result, err_msg) = self.state.verify_and_link_user(username_or_email, password)
+        result, err_msg = self.state.verify_and_link_user(username_or_email, password)
         if not result:
             return (result, err_msg)
 
