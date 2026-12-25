@@ -249,8 +249,8 @@ test.describe(
         test.setTimeout(300_000);
         const users = getTestUsers(quayConfig);
 
-        // Create org WITHOUT explicit email (UUID placeholder used)
-        const org = await api.organization('nsdelivfb');
+        // Create org WITHOUT an email (UUID placeholder used)
+        const org = await api.organization('nsdelivfb', null);
 
         // Set up quota (3 MiB) with warning limit at 80%
         const quota = await superuserApi.quota(org.name, 3145728);

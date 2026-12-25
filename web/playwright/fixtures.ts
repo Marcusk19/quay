@@ -207,10 +207,15 @@ export class TestApi {
   /**
    * Create a unique organization.
    * Automatically deleted after test.
+   *
+   * @param email - Contact email. Defaults to a generated one; null creates the org without one.
    */
-  async organization(namePrefix = 'org', email?: string): Promise<CreatedOrg> {
+  async organization(
+    namePrefix = 'org',
+    email?: string | null,
+  ): Promise<CreatedOrg> {
     const name = uniqueName(namePrefix);
-    const orgEmail = email ?? `${name}@example.com`;
+    const orgEmail = email === null ? '' : (email ?? `${name}@example.com`);
 
     await this.client.createOrganization(name, orgEmail);
 
