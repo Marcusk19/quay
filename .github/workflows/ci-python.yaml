@@ -124,10 +124,14 @@ jobs:
       run: make types-test
 
   registry:
-    name: Registry Protocol Test
+    name: Registry Protocol Test (${{ matrix.shard }})
     if: ${{ !inputs.types-only }}
-    runs-on: quay-001-large-ubuntu-24-x64
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     steps:
 
     - name: Checkout
@@ -152,8 +156,10 @@ jobs:
         cat requirements-dev.txt | grep tox | xargs pip install
 
     - name: tox
+      env:
+        SHARD: ${{ matrix.shard }}
       run: |
-        tox -e py312-registry
+        tox -e py312-registry -- --shard="$SHARD"
 
   postgres:
     name: PostgreSQL Integration Test
