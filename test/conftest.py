@@ -23,6 +23,54 @@ LEGACY_FILES = {
 }
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        default=None,
+        metavar="N/TOTAL",
+        help="Run only the Nth of TOTAL slices of the selected tests, e.g. --shard=1/4.",
+    )
+
+
+def parse_shard(value):
+    """Parses "N/TOTAL" into a pair of ints, rejecting anything that could skip tests."""
+    shard, _, total = value.partition("/")
+    if not shard.isdigit() or not total.isdigit() or not 0 < int(shard) <= int(total):
+        raise pytest.UsageError("--shard must look like N/TOTAL with 1 <= N <= TOTAL: %r" % value)
+    return int(shard), int(total)
+
+
+class ShardPlugin:
+    """
+    Keeps one slice of the tests that ``-m`` selected.
+
+    Tests are dealt out round-robin, so a file with thousands of cases (test_security.py) is
+    spread over every shard, and the shards together run each selected test exactly once.
+    Dealing goes by test ID, because collection order is not the same on every machine: cases
+    parametrized from a set follow that process's hash seed.
+    """
+
+    def __init__(self, shard, total):
+        self.shard = shard
+        self.total = total
+
+    # trylast: slice after the built-in marker selection, so the shards stay the same size.
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        by_id = sorted(range(len(items)), key=lambda i: items[i].nodeid)
+        mine = set(by_id[self.shard - 1 :: self.total])
+        kept = [item for i, item in enumerate(items) if i in mine]
+        dropped = [item for i, item in enumerate(items) if i not in mine]
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
+
+def pytest_configure(config):
+    shard = config.getoption("--shard")
+    if shard:
+        config.pluginmanager.register(ShardPlugin(*parse_shard(shard)), "quay-shard")
+
+
 def pytest_collection_modifyitems(config, items):
     """
     Classifies tests and adds shard markers for CI parallelization.
