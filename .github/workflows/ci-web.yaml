@@ -172,7 +172,8 @@ jobs:
           echo "No significant source changes detected."
 
   # Every shard starts its own Quay stack, so shards cannot affect each other. Standard
-  # runners are free for public repositories, and four workers use all of their CPUs.
+  # runners are free for public repositories. Their four CPUs also run the whole stack, so more
+  # than two workers push tests past their timeouts.
   playwright:
     if: ${{ inputs.is-pr }}
     name: Playwright E2E Tests (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -208,7 +209,7 @@ jobs:
           PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-results/db-${{ matrix.shard }}
           PLAYWRIGHT_SKIP_WEBSERVER: "1"
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: cd web && npx playwright test --shard="$SHARD" --grep-invert "@auth:OIDC|@auth:LDAP|@upgrade-seed|@upgrade-verify|@redhat-branding" --reporter=blob
+        run: cd web && npx playwright test --workers=2 --shard="$SHARD" --grep-invert "@auth:OIDC|@auth:LDAP|@upgrade-seed|@upgrade-verify|@redhat-branding" --reporter=blob
 
       - name: Upload blob report
         if: always()
@@ -338,7 +339,7 @@ jobs:
             -f docker-compose.yaml \
             -f /tmp/keycloak-oidc-issuer.yaml \
             up -d --force-recreate --no-deps keycloak
-          curl -sf --retry 30 --retry-delay 2 --retry-all-errors \
+          curl -sf --retry 60 --retry-delay 2 --retry-all-errors \
             http://localhost:8081/realms/quay/.well-known/openid-configuration \
             | grep -q 'host.containers.internal:8081/realms/quay'
 
