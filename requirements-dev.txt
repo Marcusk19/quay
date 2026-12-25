@@ -28,6 +28,7 @@ sqlalchemy-stubs==0.4
 termcolor==2.5.0
 tox
 tox-docker
+tox-uv
 tqdm
 types-boto==2.49.18.20241019
 types-cachetools==4.2.10
