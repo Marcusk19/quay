@@ -84,13 +84,15 @@ test.describe(
           'User Email Test',
         );
 
-        // Clear inbox and fire test notification
-        await mailpit.clearInbox();
+        // Other tests read this inbox at the same time, so ignore old mail instead of deleting it
+        const {messages} = await mailpit.getEmails();
+        const seen = new Set(messages.map((msg) => msg.ID));
         await api.raw.testUserNamespaceNotification(notification.uuid);
 
         // Verify email delivered to user's address
         const email = await mailpit.waitForEmail(
-          (msg) => msg.To.some((to) => to.Address === address),
+          (msg) =>
+            !seen.has(msg.ID) && msg.To.some((to) => to.Address === address),
           15_000,
         );
         expect(email).not.toBeNull();
