@@ -10,12 +10,23 @@ import requests
 from authlib.jose import JsonWebKey, jwk
 from cryptography.hazmat.primitives import serialization
 from httmock import HTTMock, urlmatch
+from mock import call, patch
 from six.moves.urllib.parse import quote
 
 from oauth.base import OAuthUserIdException
 from oauth.login_utils import get_sub_username_email_from_token
 from oauth.oidc import OAuthLoginException, OIDCLoginService, PasswordGrantException
 from util.config import URLSchemeAndHostname
+
+
+@pytest.fixture(autouse=True)
+def retry_clock():
+    """
+    Replaces the clock used between token exchange retries. token_handler refuses the first two
+    attempts, so every exchange would otherwise really sleep for 3 seconds.
+    """
+    with patch("oauth.base.time") as clock:
+        yield clock
 
 
 @pytest.fixture(scope="module")  # Slow to generate, only do it once.
@@ -499,6 +510,17 @@ def test_exchange_code_invalidcode(
     with HTTMock(token_handler, discovery_handler):
         with pytest.raises(OAuthLoginException):
             oidc_service.exchange_code_for_login(app_config, http_client, "testcode", "")
+
+
+def test_exchange_code_retries_with_backoff(
+    oidc_service, discovery_handler, app_config, http_client, token_handler, retry_clock
+):
+    with HTTMock(token_handler, discovery_handler):
+        with pytest.raises(OAuthLoginException):
+            oidc_service.exchange_code_for_login(app_config, http_client, "testcode", "")
+
+    # token_handler accepts the third attempt, so there are exactly two growing waits.
+    assert retry_clock.sleep.call_args_list == [call(1.0), call(2.0)]
 
 
 def test_exchange_code_invalidsub(
