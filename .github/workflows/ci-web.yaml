@@ -216,7 +216,7 @@ jobs:
         with:
           name: playwright-blob-${{ matrix.shard }}
           path: web/blob-results/
-          retention-days: 1
+          retention-days: 7
 
       - name: Export Jaeger traces
         if: always()
@@ -234,7 +234,7 @@ jobs:
         with:
           name: playwright-traces-${{ matrix.shard }}
           path: jaeger-traces/
-          retention-days: 1
+          retention-days: 7
 
       - name: Scan Quay logs for crash-level errors
         if: always()
@@ -428,7 +428,7 @@ jobs:
         with:
           name: playwright-blob-auth
           path: web/blob-results/
-          retention-days: 1
+          retention-days: 7
 
       - name: Export Jaeger traces
         if: always()
@@ -454,7 +454,7 @@ jobs:
         with:
           name: playwright-traces-auth
           path: jaeger-traces/
-          retention-days: 1
+          retention-days: 7
 
       - name: Scan Quay logs for crash-level errors
         if: always()
@@ -534,6 +534,8 @@ jobs:
         run: |
           mkdir -p web/all-blob-reports
           find shards -path '*playwright-blob-*' -name '*.zip' -exec cp {} web/all-blob-reports/ \;
+          jobs=$(find shards -maxdepth 1 -name 'playwright-blob-*' | wc -l)
+          [ "$jobs" -eq 5 ] || echo "::warning::Report covers $jobs of 5 Playwright jobs"
           cd web
           pnpm install --frozen-lockfile
           npx playwright merge-reports --reporter=html,json all-blob-reports
@@ -559,6 +561,7 @@ jobs:
         with:
           name: quay-container-logs
           path: quay-container-logs/
+          retention-days: 7
           if-no-files-found: ignore
 
       - name: Save PR number
