@@ -62,6 +62,18 @@ runs:
           echo $? > "$RUNNER_TEMP/tools-status"
         ) > "$RUNNER_TEMP/tools.log" 2>&1 < /dev/null &
 
+    # Clair loading every distribution's feed takes over 4 GB, which runs a 16 GB runner out of
+    # memory in the middle of the tests. The scan specs push busybox, which no feed covers.
+    - name: Fit the stack in the runner's memory
+      shell: bash
+      run: |
+        sed -i 's/^updaters: {}$/updaters: {sets: [rhel]}/' local-dev/clair/config.yaml
+        grep -q '^updaters: {sets: \[rhel\]}$' local-dev/clair/config.yaml
+        sudo fallocate -l 8G /mnt/e2e-swap
+        sudo chmod 600 /mnt/e2e-swap
+        sudo mkswap /mnt/e2e-swap
+        sudo swapon /mnt/e2e-swap
+
     - name: Setup Quay
       uses: ./.github/actions/setup-quay
       with:
@@ -90,6 +102,10 @@ runs:
             PRIVACY_POLICY_URL: https://quay.acme.org/privacy
             SECURITY_URL: https://quay.acme.org/security
             ABOUT_URL: https://quay.acme.org/about
+
+    - name: Stop the idle image builder
+      shell: bash
+      run: docker ps -q --filter name=buildx_buildkit | xargs -r docker stop
 
     - name: Wait for browser and skopeo
       shell: bash
