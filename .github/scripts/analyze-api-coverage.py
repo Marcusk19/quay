@@ -10,6 +10,7 @@ Environment variables:
     TRACES_FILE     - Path to Jaeger traces JSON (default: jaeger-traces/traces.json)
     COVERAGE_FILE   - Path to write JSON report (default: jaeger-traces/api-coverage.json)
     QUAY_API_URL    - Quay base URL for discovery endpoint (default: http://localhost:8080)
+    DISCOVERY_FILE  - Saved discovery document to read instead of calling QUAY_API_URL
     GITHUB_STEP_SUMMARY - GitHub Actions step summary file (set automatically in CI)
 """
 
@@ -23,6 +24,7 @@ from datetime import datetime, timezone
 TRACES_FILE = os.environ.get("TRACES_FILE", "jaeger-traces/traces.json")
 COVERAGE_FILE = os.environ.get("COVERAGE_FILE", "jaeger-traces/api-coverage.json")
 QUAY_API_URL = os.environ.get("QUAY_API_URL", "http://localhost:8080")
+DISCOVERY_FILE = os.environ.get("DISCOVERY_FILE", "")
 COMMIT_SHA = os.environ.get("COMMIT_SHA", "unknown")
 TRACE_LIMIT = int(os.environ.get("TRACE_LIMIT", "50000"))
 
@@ -111,8 +113,12 @@ def fetch_api_v1_catalog(quay_url: str) -> set:
     """Fetch API v1 routes from the Quay discovery endpoint."""
     url = f"{quay_url}/api/v1/discovery?internal=true"
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
-            discovery = json.loads(resp.read())
+        if DISCOVERY_FILE:
+            with open(DISCOVERY_FILE) as f:
+                discovery = json.load(f)
+        else:
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                discovery = json.loads(resp.read())
     except Exception as e:
         print(f"::warning::Could not fetch discovery endpoint: {e}")
         return set()
