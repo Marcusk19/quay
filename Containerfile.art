@@ -87,13 +87,18 @@ USER 1001
 
 # TARGETARCH is provided by BuildKit (amd64, arm64, ppc64le, s390x)
 ARG TARGETARCH
+# The base stage sets PIP_NO_CACHE_DIR, and pip reads any value, "off" included, as "no cache".
+# Without a cache, pip compiles Cython, cffi and maturin again for every package that needs them.
+# This stage is not shipped, so an empty value turns the cache back on for the installs below.
+ENV PIP_NO_CACHE_DIR= \
+    PIP_CACHE_DIR=/tmp/pip-cache
 RUN set -ex \
 	; NO_BINARY_OPTS="" \
 	; if [ "$TARGETARCH" = "ppc64le" ] || [ "$TARGETARCH" = "s390x" ]; then \
 		NO_BINARY_OPTS="--no-binary grpcio"; \
 	fi \
-	; python3.12 -m pip install --no-cache-dir --progress-bar off --prefix=/opt/app-root $NO_BINARY_OPTS $(grep -e '^pip=' -e '^wheel=' -e '^setuptools=' ./requirements.txt) \
-	; python3.12 -m pip install --no-cache-dir --progress-bar off --prefix=/opt/app-root $NO_BINARY_OPTS --requirement requirements.txt \
+	; python3.12 -m pip install --progress-bar off --prefix=/opt/app-root $NO_BINARY_OPTS $(grep -e '^pip=' -e '^wheel=' -e '^setuptools=' ./requirements.txt) \
+	; python3.12 -m pip install --progress-bar off --prefix=/opt/app-root $NO_BINARY_OPTS --requirement requirements.txt \
 	;
 RUN set -ex\
 # Doing this is explicitly against the purpose and use of certifi.
@@ -102,7 +107,7 @@ RUN set -ex\
 	; do chgrp -R 0 "$dir" && chmod -R g=u "$dir" ; done\
 	;
 # Build dumb-init here since we have gcc, then copy binary to final stage
-RUN python3.12 -m pip install --no-cache-dir --progress-bar off --prefix=/opt/app-root dumb-init
+RUN python3.12 -m pip install --progress-bar off --prefix=/opt/app-root dumb-init
 
 # Build-static downloads the static javascript.
 FROM registry.redhat.io/ubi9/nodejs-22-minimal AS build-static
