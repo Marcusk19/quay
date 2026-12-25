@@ -4,35 +4,6 @@ description: 'Start the full Quay stack and install the browser and CLIs the Pla
 runs:
   using: 'composite'
   steps:
-    - name: Setup Quay
-      uses: ./.github/actions/setup-quay
-      with:
-        with-clair: true
-        with-keycloak: true
-        with-jaeger: true
-        with-repomirror: true
-        with-georep: true
-        with-builds: true
-        use-gha-cache: false
-        extra-config: |
-          FEATURE_SECURITY_SCANNER: true
-          FEATURE_SECURITY_SCANNER_V2: true
-          FEATURE_SECURITY_NOTIFICATIONS: true
-          DEFAULT_UI: react
-          FEATURE_SPARSE_INDEX: true
-          AUTOPRUNE_TASK_RUN_MINIMUM_INTERVAL_MINUTES: 0
-          SSRF_ALLOWED_HOSTS:
-            - host.containers.internal
-          FEATURE_QUOTA_NOTIFICATIONS: true
-          FEATURE_SUPERUSER_CONFIGDUMP: true
-          FEATURE_ROBOT_API_TOKENS: true
-          FEATURE_ROBOT_API_TOKEN_EXCHANGE: true
-          FOOTER_LINKS:
-            TERMS_OF_SERVICE_URL: https://quay.acme.org/terms
-            PRIVACY_POLICY_URL: https://quay.acme.org/privacy
-            SECURITY_URL: https://quay.acme.org/security
-            ABOUT_URL: https://quay.acme.org/about
-
     - name: Set up Node.js
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
@@ -75,19 +46,58 @@ runs:
         path: ~/.cache/ms-playwright
         key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright-version.outputs.version }}
 
-    - name: Install Playwright browsers
-      if: steps.playwright-cache.outputs.cache-hit != 'true'
+    # Downloads only, so they run while the Quay image builds. "Wait for browser and skopeo"
+    # fails the job if they did.
+    - name: Install browser and skopeo in the background
       shell: bash
-      run: cd web && npx playwright install --with-deps chromium
+      run: |
+        (
+          set +e
+          (
+            set -e
+            (cd web && npx playwright install --with-deps chromium)
+            sudo apt-get update
+            sudo apt-get install -y skopeo
+          )
+          echo $? > "$RUNNER_TEMP/tools-status"
+        ) > "$RUNNER_TEMP/tools.log" 2>&1 < /dev/null &
 
-    - name: Install Playwright OS dependencies only
-      if: steps.playwright-cache.outputs.cache-hit == 'true'
-      shell: bash
-      run: cd web && npx playwright install-deps chromium
+    - name: Setup Quay
+      uses: ./.github/actions/setup-quay
+      with:
+        with-clair: true
+        with-keycloak: true
+        with-jaeger: true
+        with-repomirror: true
+        with-georep: true
+        with-builds: true
+        use-gha-cache: false
+        extra-config: |
+          FEATURE_SECURITY_SCANNER: true
+          FEATURE_SECURITY_SCANNER_V2: true
+          FEATURE_SECURITY_NOTIFICATIONS: true
+          DEFAULT_UI: react
+          FEATURE_SPARSE_INDEX: true
+          AUTOPRUNE_TASK_RUN_MINIMUM_INTERVAL_MINUTES: 0
+          SSRF_ALLOWED_HOSTS:
+            - host.containers.internal
+          FEATURE_QUOTA_NOTIFICATIONS: true
+          FEATURE_SUPERUSER_CONFIGDUMP: true
+          FEATURE_ROBOT_API_TOKENS: true
+          FEATURE_ROBOT_API_TOKEN_EXCHANGE: true
+          FOOTER_LINKS:
+            TERMS_OF_SERVICE_URL: https://quay.acme.org/terms
+            PRIVACY_POLICY_URL: https://quay.acme.org/privacy
+            SECURITY_URL: https://quay.acme.org/security
+            ABOUT_URL: https://quay.acme.org/about
 
-    - name: Install skopeo for multi-arch image tests
+    - name: Wait for browser and skopeo
       shell: bash
-      run: sudo apt-get update && sudo apt-get install -y skopeo
+      run: |
+        for _ in $(seq 300); do [ -s "$RUNNER_TEMP/tools-status" ] && break; sleep 1; done
+        cat "$RUNNER_TEMP/tools.log"
+        [ -s "$RUNNER_TEMP/tools-status" ] || { echo "::error::Tools did not install in 300s"; exit 1; }
+        exit "$(cat "$RUNNER_TEMP/tools-status")"
 
     - name: Install crane for unique image tests
       uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
