@@ -15,6 +15,20 @@ if ! jq -e '.data' "$TRACES_FILE" > /dev/null 2>&1; then
   exit 0
 fi
 
+# Every check below parses the whole file again, so keep only the fields they read.
+slim_file=$(mktemp)
+trap 'rm -f "$slim_file"' EXIT
+jq -c '{data: [.data[] | {
+  traceID,
+  processes,
+  spans: [.spans[] | {
+    spanID, operationName, duration, references,
+    tags: [.tags[] | select(.key | IN("otel.status_code", "error", "http.status_code",
+      "otel.status_description", "exception.message", "db.system", "db.statement"))]
+  }]
+}]}' "$TRACES_FILE" > "$slim_file"
+TRACES_FILE="$slim_file"
+
 total_traces=$(jq '.data | length' "$TRACES_FILE")
 total_spans=$(jq '[.data[].spans[]] | length' "$TRACES_FILE")
 

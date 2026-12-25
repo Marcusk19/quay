@@ -84,8 +84,9 @@ test.describe('Repository Delete', {tag: ['@repository']}, () => {
     // Wait for page to load
     await authenticatedPage.waitForLoadState('networkidle');
 
-    // The deleted repository should not be visible
-    await expect(authenticatedPage.getByText(repo.name)).not.toBeVisible();
+    // The deleted repository should be gone. The settings page names it several times and can
+    // still be on screen here; toHaveCount waits for it, not.toBeVisible fails on many matches.
+    await expect(authenticatedPage.getByText(repo.name)).toHaveCount(0);
 
     // Verify via API that repository is actually deleted
     const verifyResponse = await authenticatedRequest.get(

@@ -201,9 +201,6 @@ test.describe(
           'Email Warning',
         );
 
-        // Clear inbox before push
-        await mailpit.clearInbox();
-
         // Push pinned UBI to exceed warning threshold
         await api.repositoryWithName(org.name, 'emailrepo1');
         await api.repositoryWithName(org.name, 'emailrepo2');
@@ -226,6 +223,7 @@ test.describe(
         const email = await mailpit.waitForEmail(
           (msg) =>
             msg.To.some((to) => to.Address === contactEmail) &&
+            msg.Subject.includes(org.name) &&
             (msg.Subject.includes('quota') ||
               msg.Subject.includes('Quota') ||
               msg.Subject.includes('warning') ||
@@ -251,8 +249,8 @@ test.describe(
         test.setTimeout(300_000);
         const users = getTestUsers(quayConfig);
 
-        // Create org WITHOUT explicit email (UUID placeholder used)
-        const org = await api.organization('nsdelivfb');
+        // Create org WITHOUT an email (UUID placeholder used)
+        const org = await api.organization('nsdelivfb', null);
 
         // Set up quota (3 MiB) with warning limit at 80%
         const quota = await superuserApi.quota(org.name, 3145728);
@@ -272,9 +270,6 @@ test.describe(
           {},
           'Fallback Email',
         );
-
-        // Clear inbox before push
-        await mailpit.clearInbox();
 
         // Push images to exceed warning threshold (~1.4 MiB each)
         await api.repositoryWithName(org.name, 'fbrepo1');
@@ -298,6 +293,7 @@ test.describe(
         const email = await mailpit.waitForEmail(
           (msg) =>
             msg.To.some((to) => to.Address === users.user.email) &&
+            msg.Subject.includes(org.name) &&
             (msg.Subject.includes('quota') || msg.Subject.includes('Quota')),
           30_000,
         );
