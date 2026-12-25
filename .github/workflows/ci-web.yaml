@@ -181,7 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       QUAY_HOTRELOAD: "false"
       AWS_ACCESS_KEY_ID: GKe2e0123456789abcdef01234
@@ -197,8 +197,14 @@ jobs:
       - name: Setup Playwright E2E
         uses: ./.github/actions/setup-playwright-e2e
 
+      # Shards are cut from the list of tests in file order, and API tests are far quicker than
+      # UI tests, so equal shares would leave some shards running five times longer. Weights are
+      # each shard's share of the tests, taken from the durations in playwright-test-results.
+      # They only affect balance: every test still runs once, and Playwright rejects a list that
+      # does not have one weight per shard.
       - name: Run Database auth tests (React + Legacy UI)
         env:
+          PWTEST_SHARD_WEIGHTS: "366:114:87:88:36:84:57:91:47:109"
           PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-results/db-${{ matrix.shard }}
           PLAYWRIGHT_SKIP_WEBSERVER: "1"
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
