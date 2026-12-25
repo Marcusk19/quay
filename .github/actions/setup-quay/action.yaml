@@ -89,6 +89,34 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    # None of these containers read the config written below, so they can pull and boot while
+    # the Quay image builds. "Wait for backing services" waits for this to finish.
+    - name: Start backing services in the background
+      shell: bash
+      env:
+        WITH_KEYCLOAK: ${{ inputs.with-keycloak }}
+        WITH_JAEGER: ${{ inputs.with-jaeger }}
+        WITH_GEOREP: ${{ inputs.with-georep }}
+        WITH_CLAIR: ${{ inputs.with-clair }}
+        WITH_MAILPIT: ${{ inputs.with-mailpit }}
+        WITH_BUILDS: ${{ inputs.with-builds }}
+      run: |
+        services=(redis quay-db)
+        [ "$WITH_KEYCLOAK" = "true" ] && services+=(keycloak)
+        [ "$WITH_JAEGER" = "true" ] && services+=(jaeger)
+        [ "$WITH_GEOREP" = "true" ] && services+=(garage)
+        [ "$WITH_CLAIR" = "true" ] && services+=(clair-db)
+        [ "$WITH_MAILPIT" = "true" ] && services+=(mailpit)
+        (
+          set +e
+          docker compose up -d "${services[@]}"
+          status=$?
+          # Clair joins Quay's network namespace, so it can only be pulled until Quay runs.
+          [ "$WITH_CLAIR" = "true" ] && docker compose pull clair
+          [ "$WITH_BUILDS" = "true" ] && make local-dev-extract-builder
+          echo "$status" > "$RUNNER_TEMP/services-status"
+        ) > "$RUNNER_TEMP/services.log" 2>&1 < /dev/null &
+
     - name: Set up Docker Buildx
       if: inputs.build-image == 'true'
       uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
@@ -99,6 +127,8 @@ runs:
       with:
         context: .
         load: true
+        # docker-compose mounts the checkout over the image's static files.
+        build-args: BUILD_ANGULAR=false
         tags: ${{ inputs.image-tag }}
         cache-from: type=gha
         cache-to: type=gha,mode=max
@@ -109,6 +139,8 @@ runs:
       with:
         context: .
         load: true
+        # docker-compose mounts the checkout over the image's static files.
+        build-args: BUILD_ANGULAR=false
         tags: ${{ inputs.image-tag }}
 
     - name: Start LDAP server
@@ -238,6 +270,14 @@ runs:
             yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
         "
         echo "Geo-replication storage configuration merged (LocalStorage removed)"
+
+    - name: Wait for backing services
+      shell: bash
+      run: |
+        for _ in $(seq 300); do [ -s "$RUNNER_TEMP/services-status" ] && break; sleep 1; done
+        cat "$RUNNER_TEMP/services.log"
+        [ -s "$RUNNER_TEMP/services-status" ] || { echo "::error::Backing services did not start in 300s"; exit 1; }
+        exit "$(cat "$RUNNER_TEMP/services-status")"
 
     - name: Extract quay-builder binary
       if: inputs.with-builds == 'true'
